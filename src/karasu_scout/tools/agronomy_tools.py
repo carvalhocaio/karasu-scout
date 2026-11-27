@@ -1,14 +1,17 @@
 import json
+from datetime import UTC, datetime
+from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
 from karasu_scout.adapters.farm_repository import FarmRepository
+from karasu_scout.adapters.sqlite_store import SQLiteAuditStore
 from karasu_scout.domain.agronomy_rules import (
     calculate_gdd,
     evaluate_pest_threshold,
     evaluate_spray_window,
 )
-from karasu_scout.domain.models import CropType
+from karasu_scout.domain.models import CropType, SprayWorkOrder, WorkOrderStatus
 from karasu_scout.engine.registry import ToolRegistry
 
 _BASE_TEMP_BY_CROP: dict[CropType, float] = {
@@ -47,7 +50,21 @@ class SimulateGddProjectionArgs(BaseModel):
     days: int = Field(ge=1, le=30)
 
 
-def register_agronomy_tools(registry: ToolRegistry, repo: FarmRepository) -> None:
+class IssueSprayWorkOrderArgs(BaseModel):
+    plot_id: str
+    target_pest: str
+    product_name: str
+    dosage_l_ha: float = Field(gt=0.0)
+    scheduled_window: str
+
+
+def register_agronomy_tools(
+    registry: ToolRegistry,
+    repo: FarmRepository,
+    store: SQLiteAuditStore | None = None,
+) -> None:
+    audit_store = store or SQLiteAuditStore(":memory:")
+
     def list_plots(args: ListPlotsArgs) -> str:
         plots = repo.list_plots(crop=args.crop)
         return json.dumps(
@@ -111,6 +128,22 @@ def register_agronomy_tools(registry: ToolRegistry, repo: FarmRepository) -> Non
             separators=(",", ":"),
         )
 
+    def issue_spray_work_order(args: IssueSprayWorkOrderArgs) -> str:
+        repo.get_plot(args.plot_id)
+        repo.get_weather_window(args.scheduled_window)
+        order = SprayWorkOrder(
+            work_order_id=f"WO-{uuid4().hex[:8].upper()}",
+            plot_id=args.plot_id,
+            target_pest=args.target_pest,
+            product_name=args.product_name,
+            dosage_l_ha=args.dosage_l_ha,
+            scheduled_window=args.scheduled_window,
+            status=WorkOrderStatus.APPROVED,
+            created_at=datetime.now(UTC),
+        )
+        audit_store.save_work_order(order)
+        return order.model_dump_json()
+
     registry.register(
         name="list_plots",
         description="List farm plots with crop, stage, area, and accumulated GDD.",
@@ -146,4 +179,11 @@ def register_agronomy_tools(registry: ToolRegistry, repo: FarmRepository) -> Non
         description="Project accumulated GDD for a plot over 1 to 30 days.",
         args_schema=SimulateGddProjectionArgs,
         handler=simulate_gdd_projection,
+    )
+    registry.register(
+        name="issue_spray_work_order",
+        description="Issue and persist an approved spray work order for a plot.",
+        args_schema=IssueSprayWorkOrderArgs,
+        handler=issue_spray_work_order,
+        requires_approval=True,
     )
