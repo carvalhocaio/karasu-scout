@@ -196,3 +196,115 @@ def test_max_steps_circuit_breaker() -> None:
 
     assert "max_steps" in reply
     assert traces[-1].kind is TraceEventKind.MAX_STEPS_EXCEEDED
+
+
+class _StubApprovalHandler:
+    def __init__(self, approved: bool) -> None:
+        self.approved = approved
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    def request_approval(self, tool_name: str, arguments: dict[str, Any]) -> bool:
+        self.calls.append((tool_name, arguments))
+        return self.approved
+
+
+def test_hitl_approval_granted_executes_mutating_tool() -> None:
+    executed: list[str] = []
+    registry = ToolRegistry()
+    registry.register(
+        name="issue_order",
+        description="Issue a spray work order.",
+        args_schema=_PlotArgs,
+        handler=lambda args: executed.append(args.plot_id) or f"ISSUED:{args.plot_id}",
+        requires_approval=True,
+    )
+
+    llm = FakeLLMClient(
+        [
+            ModelTurnResponse(
+                tool_calls=[
+                    ToolCallRequest(
+                        id="tc_order",
+                        name="issue_order",
+                        arguments={"plot_id": "T-01"},
+                    )
+                ]
+            ),
+            ModelTurnResponse(content="Order issued for T-01."),
+        ]
+    )
+    approval = _StubApprovalHandler(approved=True)
+    traces: list[TraceEvent] = []
+    harness = AgentHarness(
+        llm=llm,
+        registry=registry,
+        on_trace=traces.append,
+        approval_handler=approval,
+    )
+
+    reply = harness.run_turn("Issue order for T-01.")
+
+    assert reply == "Order issued for T-01."
+    assert executed == ["T-01"]
+    assert len(approval.calls) == 1
+    assert [e.kind for e in traces] == [
+        TraceEventKind.USER_INPUT,
+        TraceEventKind.LLM_REQUEST,
+        TraceEventKind.LLM_TOOL_CALL,
+        TraceEventKind.TOOL_APPROVAL_REQUESTED,
+        TraceEventKind.TOOL_EXECUTED,
+        TraceEventKind.LLM_REQUEST,
+        TraceEventKind.LLM_TEXT_REPLY,
+    ]
+
+
+def test_hitl_approval_denied_blocks_execution_and_recovers() -> None:
+    executed: list[str] = []
+    registry = ToolRegistry()
+    registry.register(
+        name="issue_order",
+        description="Issue a spray work order.",
+        args_schema=_PlotArgs,
+        handler=lambda args: executed.append(args.plot_id) or f"ISSUED:{args.plot_id}",
+        requires_approval=True,
+    )
+
+    llm = FakeLLMClient(
+        [
+            ModelTurnResponse(
+                tool_calls=[
+                    ToolCallRequest(
+                        id="tc_order",
+                        name="issue_order",
+                        arguments={"plot_id": "T-01"},
+                    )
+                ]
+            ),
+            ModelTurnResponse(content="Understood, order cancelled by operator."),
+        ]
+    )
+    approval = _StubApprovalHandler(approved=False)
+    traces: list[TraceEvent] = []
+    harness = AgentHarness(
+        llm=llm,
+        registry=registry,
+        on_trace=traces.append,
+        approval_handler=approval,
+    )
+
+    reply = harness.run_turn("Issue order for T-01.")
+
+    assert reply == "Understood, order cancelled by operator."
+    assert executed == []
+    assert [e.kind for e in traces] == [
+        TraceEventKind.USER_INPUT,
+        TraceEventKind.LLM_REQUEST,
+        TraceEventKind.LLM_TOOL_CALL,
+        TraceEventKind.TOOL_APPROVAL_REQUESTED,
+        TraceEventKind.TOOL_APPROVAL_DENIED,
+        TraceEventKind.LLM_REQUEST,
+        TraceEventKind.LLM_TEXT_REPLY,
+    ]
+    tool_msg = llm.recorded_messages[1][-1]
+    assert tool_msg["role"] == "tool"
+    assert "REJECTED_BY_OPERATOR" in tool_msg["content"]

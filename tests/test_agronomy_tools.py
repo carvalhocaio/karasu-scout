@@ -1,13 +1,14 @@
 import json
 
 from karasu_scout.adapters.farm_repository import FarmRepository
+from karasu_scout.adapters.sqlite_store import SQLiteAuditStore
 from karasu_scout.engine.registry import ToolRegistry
 from karasu_scout.tools.agronomy_tools import register_agronomy_tools
 
 
-def _build_registry() -> ToolRegistry:
+def _build_registry(store: SQLiteAuditStore | None = None) -> ToolRegistry:
     registry = ToolRegistry()
-    register_agronomy_tools(registry, FarmRepository())
+    register_agronomy_tools(registry, FarmRepository(), store=store)
     return registry
 
 
@@ -98,3 +99,40 @@ def test_simulate_gdd_projection() -> None:
     assert data["daily_gdd"] == 11.0
     assert data["current_gdd"] == 680.0
     assert data["projected_gdd"] == 790.0
+
+
+def test_issue_spray_work_order_requires_approval_and_persists() -> None:
+    store = SQLiteAuditStore(":memory:")
+    try:
+        registry = _build_registry(store=store)
+        assert registry.requires_approval("issue_spray_work_order") is True
+        assert registry.requires_approval("list_plots") is False
+
+        res = registry.dispatch(
+            "issue_spray_work_order",
+            {
+                "plot_id": "T-01",
+                "target_pest": "Boll Weevil",
+                "product_name": "Malathion 1000 EC",
+                "dosage_l_ha": 1.2,
+                "scheduled_window": "TODAY_18H",
+            },
+        )
+        assert not res.is_error
+        payload = json.loads(res.output)
+        assert payload["status"] == "APPROVED"
+        assert len(store.list_work_orders()) == 1
+
+        bad_res = registry.dispatch(
+            "issue_spray_work_order",
+            {
+                "plot_id": "T-99",
+                "target_pest": "Boll Weevil",
+                "product_name": "Malathion 1000 EC",
+                "dosage_l_ha": 1.2,
+                "scheduled_window": "TODAY_18H",
+            },
+        )
+        assert bad_res.is_error
+    finally:
+        store.close()
