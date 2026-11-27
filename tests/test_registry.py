@@ -90,3 +90,21 @@ def test_registry_handler_exception_returns_error() -> None:
     result = registry.dispatch("exploding_tool", {"tmax_c": 30.0, "tmin_c": 20.0})
     assert result.is_error
     assert "sensor offline" in result.output
+
+
+class _GddOut(BaseModel):
+    gdd: float
+
+
+def test_registry_serializes_basemodel_output() -> None:
+    registry = ToolRegistry()
+    registry.register(
+        name="model_tool",
+        description="Returns a Pydantic model.",
+        args_schema=_GddArgs,
+        handler=lambda args: _GddOut(gdd=args.tmax_c - args.tmin_c),
+    )
+
+    result = registry.dispatch("model_tool", {"tmax_c": 30.0, "tmin_c": 20.0})
+    assert not result.is_error
+    assert result.output == '{"gdd":10.0}'

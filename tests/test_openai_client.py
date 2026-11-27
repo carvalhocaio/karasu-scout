@@ -79,3 +79,55 @@ def test_openai_client_parses_tool_calls() -> None:
     assert result.tool_calls[0].name == "get_plot_scouting_history"
     assert result.tool_calls[0].arguments == {"plot_id": "T-01"}
     assert fake_sdk.completions.last_kwargs["tools"] == tools
+
+
+def test_openai_client_handles_argument_edge_cases_and_non_function_calls() -> None:
+    non_fn_tc = SimpleNamespace(id="custom_1", type="custom")
+    empty_args_tc = SimpleNamespace(
+        id="tc_empty",
+        type="function",
+        function=SimpleNamespace(name="ping", arguments="   "),
+    )
+    bad_json_tc = SimpleNamespace(
+        id="tc_bad",
+        type="function",
+        function=SimpleNamespace(name="ping", arguments="{not-json"),
+    )
+    list_json_tc = SimpleNamespace(
+        id="tc_list",
+        type="function",
+        function=SimpleNamespace(name="ping", arguments="[1, 2]"),
+    )
+    fake_response = SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(
+                    content=None,
+                    tool_calls=[non_fn_tc, empty_args_tc, bad_json_tc, list_json_tc],
+                )
+            )
+        ],
+        usage=None,
+    )
+    client = OpenAILLMClient(
+        model="gpt-4o-mini",
+        client=cast(OpenAI, _FakeOpenAIClient(fake_response)),
+    )
+
+    result = client.complete(messages=[{"role": "user", "content": "hi"}], tools=[])
+
+    assert [tc.id for tc in result.tool_calls] == ["tc_empty", "tc_bad", "tc_list"]
+    assert result.tool_calls[0].arguments == {}
+    assert result.tool_calls[1].arguments == {"_raw": "{not-json"}
+    assert result.tool_calls[2].arguments == {"_value": [1, 2]}
+    assert result.prompt_tokens == 0
+    assert result.completion_tokens == 0
+
+
+def test_openai_client_default_sdk_initialization() -> None:
+    client = OpenAILLMClient(
+        model="gpt-4o-mini",
+        api_key="test-key",
+        base_url="https://example.invalid/v1",
+    )
+    assert client.model == "gpt-4o-mini"

@@ -87,3 +87,50 @@ def test_evaluate_spray_window_ideal_marginal_and_unfavorable() -> None:
     assert unfavorable.status is SprayConditionStatus.UNFAVORABLE
     assert any("Wind speed" in reason for reason in unfavorable.reasons)
     assert any("Relative humidity" in reason for reason in unfavorable.reasons)
+
+
+def test_evaluate_pest_threshold_unknown_rule() -> None:
+    unknown = evaluate_pest_threshold(
+        crop=CropType.SOYBEAN,
+        pest_name="Unknown Beetle",
+        incidence_pct=1.0,
+        live_insects_per_meter=0.5,
+    )
+    assert unknown["status"] == "UNKNOWN_THRESHOLD"
+
+
+def test_evaluate_spray_window_remaining_wind_and_rain_branches() -> None:
+    marginal_wind_rain = evaluate_spray_window(
+        WeatherForecastWindow(
+            window_label="EDGE_1",
+            temp_c=28.0,
+            relative_humidity_pct=60.0,
+            wind_speed_kmh=13.5,
+            rain_probability_pct=30.0,
+        )
+    )
+    assert marginal_wind_rain.status is SprayConditionStatus.MARGINAL
+    assert len(marginal_wind_rain.reasons) == 2
+
+    low_wind_marginal = evaluate_spray_window(
+        WeatherForecastWindow(
+            window_label="EDGE_2",
+            temp_c=25.0,
+            relative_humidity_pct=65.0,
+            wind_speed_kmh=2.5,
+            rain_probability_pct=10.0,
+        )
+    )
+    assert low_wind_marginal.status is SprayConditionStatus.MARGINAL
+
+    inversion_and_rain = evaluate_spray_window(
+        WeatherForecastWindow(
+            window_label="EDGE_3",
+            temp_c=25.0,
+            relative_humidity_pct=65.0,
+            wind_speed_kmh=1.0,
+            rain_probability_pct=65.0,
+        )
+    )
+    assert inversion_and_rain.status is SprayConditionStatus.UNFAVORABLE
+    assert len(inversion_and_rain.reasons) == 2

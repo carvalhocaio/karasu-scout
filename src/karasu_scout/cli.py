@@ -259,7 +259,7 @@ def _print_banner(console: Console, dry_run: bool) -> None:
     )
 
 
-def _print_orders_table(console: Console, store: SQLiteAuditStore) -> None:
+def print_orders_table(console: Console, store: SQLiteAuditStore) -> None:
     orders = store.list_work_orders()
     if not orders:
         console.print("[grey62]No spray work orders persisted yet.[/grey62]")
@@ -352,7 +352,7 @@ def run_repl(
                 console.print("[grey62]Session closed.[/grey62]")
                 return 0
             if user_input == "/orders":
-                _print_orders_table(console, store)
+                print_orders_table(console, store)
                 continue
             if user_input == "/reset":
                 session_id = uuid4().hex[:12]
