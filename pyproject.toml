@@ -11,6 +11,9 @@ dependencies = [
     "rich>=13.0.0",
 ]
 
+[project.scripts]
+karasu-scout = "karasu_scout.cli:main"
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
