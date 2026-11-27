@@ -1,4 +1,4 @@
-.PHONY: help sync install test lint lint-fix format format-check typecheck audit check ci clean
+.PHONY: help sync install test cov lint lint-fix format format-check typecheck audit check ci clean
 
 help: ## Lists all available Makefile commands
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -10,6 +10,9 @@ install: sync ## Alias for sync
 
 test: ## Runs the test suite with pytest
 	uv run pytest
+
+cov: ## Runs tests with branch/line coverage report
+	uv run pytest --cov=karasu_scout --cov-report=term-missing
 
 lint: ## Checks code with ruff
 	uv run ruff check .
