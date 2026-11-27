@@ -16,6 +16,7 @@ class _RegisteredTool:
     description: str
     args_schema: type[BaseModel]
     handler: Callable[[Any], Any]
+    requires_approval: bool = False
 
 
 def _serialize_output(result: Any) -> str:
@@ -36,13 +37,19 @@ class ToolRegistry:
         description: str,
         args_schema: type[TArgs],
         handler: Callable[[TArgs], Any],
+        requires_approval: bool = False,
     ) -> None:
         self._tools[name] = _RegisteredTool(
             name=name,
             description=description,
             args_schema=args_schema,
             handler=handler,
+            requires_approval=requires_approval,
         )
+
+    def requires_approval(self, name: str) -> bool:
+        tool = self._tools.get(name)
+        return tool.requires_approval if tool is not None else False
 
     def schemas(self) -> list[dict[str, Any]]:
         return [

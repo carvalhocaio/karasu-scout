@@ -4,6 +4,7 @@ from typing import Any
 
 from karasu_scout.domain.models import TraceEvent, TraceEventKind
 from karasu_scout.engine.registry import ToolRegistry
+from karasu_scout.ports.approval import ApprovalHandler
 from karasu_scout.ports.llm import LLMClient
 
 
@@ -15,12 +16,14 @@ class AgentHarness:
         system_prompt: str = "",
         max_steps: int = 8,
         on_trace: Callable[[TraceEvent], None] | None = None,
+        approval_handler: ApprovalHandler | None = None,
     ) -> None:
         self.llm = llm
         self.registry = registry
         self.system_prompt = system_prompt
         self.max_steps = max_steps
         self.on_trace = on_trace
+        self.approval_handler = approval_handler
         self.messages: list[dict[str, Any]] = (
             [{"role": "system", "content": system_prompt}] if system_prompt else []
         )
@@ -88,6 +91,52 @@ class AgentHarness:
                         summary=f"Model requested tool '{tc.name}'",
                         payload={"tool_call_id": tc.id, "arguments": tc.arguments},
                     )
+                    if self.registry.requires_approval(tc.name):
+                        self._emit(
+                            step=step,
+                            kind=TraceEventKind.TOOL_APPROVAL_REQUESTED,
+                            summary=f"Approval requested for '{tc.name}'",
+                            payload={
+                                "tool_call_id": tc.id,
+                                "tool_name": tc.name,
+                                "arguments": tc.arguments,
+                            },
+                        )
+                        approved = (
+                            self.approval_handler is not None
+                            and self.approval_handler.request_approval(
+                                tc.name,
+                                tc.arguments,
+                            )
+                        )
+                        if not approved:
+                            self._emit(
+                                step=step,
+                                kind=TraceEventKind.TOOL_APPROVAL_DENIED,
+                                summary=f"Operator denied '{tc.name}'",
+                                payload={
+                                    "tool_call_id": tc.id,
+                                    "tool_name": tc.name,
+                                },
+                            )
+                            rejection = json.dumps(
+                                {
+                                    "status": "REJECTED_BY_OPERATOR",
+                                    "reason": (
+                                        "Field operator declined execution "
+                                        "of this action."
+                                    ),
+                                }
+                            )
+                            self.messages.append(
+                                {
+                                    "role": "tool",
+                                    "tool_call_id": tc.id,
+                                    "content": rejection,
+                                }
+                            )
+                            continue
+
                     result = self.registry.dispatch(
                         tc.name,
                         tc.arguments,

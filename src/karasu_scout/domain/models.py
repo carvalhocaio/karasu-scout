@@ -59,6 +59,22 @@ class SprayConditionVerdict(BaseModel):
     reasons: list[str] = Field(default_factory=list[str])
 
 
+class WorkOrderStatus(StrEnum):
+    APPROVED = "APPROVED"
+    REJECTED_BY_OPERATOR = "REJECTED_BY_OPERATOR"
+
+
+class SprayWorkOrder(BaseModel):
+    work_order_id: str
+    plot_id: str
+    target_pest: str
+    product_name: str
+    dosage_l_ha: float = Field(gt=0.0)
+    scheduled_window: str
+    status: WorkOrderStatus
+    created_at: datetime
+
+
 class ToolCallRequest(BaseModel):
     id: str
     name: str
@@ -84,6 +100,8 @@ class TraceEventKind(StrEnum):
     LLM_REQUEST = "LLM_REQUEST"
     LLM_TEXT_REPLY = "LLM_TEXT_REPLY"
     LLM_TOOL_CALL = "LLM_TOOL_CALL"
+    TOOL_APPROVAL_REQUESTED = "TOOL_APPROVAL_REQUESTED"
+    TOOL_APPROVAL_DENIED = "TOOL_APPROVAL_DENIED"
     TOOL_EXECUTED = "TOOL_EXECUTED"
     TOOL_ERROR = "TOOL_ERROR"
     MAX_STEPS_EXCEEDED = "MAX_STEPS_EXCEEDED"
